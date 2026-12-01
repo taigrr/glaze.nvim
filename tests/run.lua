@@ -225,6 +225,106 @@ test("runner deduplicates names within and across install requests", function()
   assert_eq(runner.stats().pending, 1, "one distinct binary should be pending")
 end)
 
+test("runner releases slots after success and failure and drains the queue", function()
+  local glaze = reset_glaze()
+  local runner = require("glaze.runner")
+  local checker = require("glaze.checker")
+  local original_jobstart, original_refresh = vim.fn.jobstart, checker.refresh_version
+  local jobs, refreshed, callbacks = {}, {}, {}
+  glaze.setup({ auto_check = { enabled = false }, auto_install = { enabled = false }, concurrency = 1 })
+  for _, name in ipairs({ "fake-a", "fake-b", "fake-c" }) do
+    glaze.register(name, "example.com/" .. name, {
+      callback = function(success)
+        callbacks[name] = success
+      end,
+    })
+  end
+  glaze.is_installed = function()
+    return false
+  end
+  vim.fn.jobstart = function(_, opts)
+    table.insert(jobs, opts)
+    return #jobs
+  end
+  checker.refresh_version = function(name)
+    table.insert(refreshed, name)
+  end
+  local ok, err = pcall(function()
+    runner.install({ "fake-a", "fake-b", "fake-c" }, { silent = true })
+    assert_eq(#jobs, 1, "start only available slots")
+    jobs[1].on_stdout(1, { "stdout", "" })
+    jobs[1].on_stderr(1, { "stderr", "" })
+    jobs[1].on_exit(1, 0)
+    assert_eq(#jobs, 2, "success releases a slot")
+    assert_eq(runner.is_running(), true)
+    jobs[2].on_exit(2, 1)
+    assert_eq(#jobs, 3, "failure releases a slot")
+    jobs[3].on_exit(3, 0)
+    vim.wait(100, function()
+      return callbacks["fake-c"] ~= nil
+    end)
+    assert_eq(runner.is_running(), false, "final exit drains queue")
+    local stats = runner.stats()
+    assert_eq(stats.total, 3)
+    assert_eq(stats.done, 2)
+    assert_eq(stats.error, 1)
+    assert_eq(stats.running, 0)
+    assert_eq(stats.pending, 0)
+    assert_eq(table.concat(refreshed, ","), "fake-a,fake-c", "refresh only successful installs")
+    assert_eq(callbacks["fake-a"], true)
+    assert_eq(callbacks["fake-b"], false)
+    assert_eq(callbacks["fake-c"], true)
+    local task = runner.tasks()[1]
+    assert_eq(table.concat(task.output, ","), "stdout,stderr", "capture nonempty output from both streams")
+    assert_eq(task.job_id, nil)
+    assert_truthy(task.end_time >= task.start_time)
+  end)
+  vim.fn.jobstart, checker.refresh_version = original_jobstart, original_refresh
+  if not ok then
+    error(err)
+  end
+end)
+
+test("runner abort cancels queued work before delayed exits", function()
+  local glaze = reset_glaze()
+  local runner = require("glaze.runner")
+  local original_jobstart, original_jobstop = vim.fn.jobstart, vim.fn.jobstop
+  local jobs, stopped = {}, {}
+  glaze.setup({ auto_check = { enabled = false }, auto_install = { enabled = false }, concurrency = 1 })
+  for _, name in ipairs({ "fake-a", "fake-b", "fake-c" }) do
+    glaze.register(name, "example.com/" .. name)
+  end
+  glaze.is_installed = function()
+    return false
+  end
+  vim.fn.jobstart = function(_, opts)
+    table.insert(jobs, opts)
+    return #jobs
+  end
+  vim.fn.jobstop = function(id)
+    table.insert(stopped, id)
+    return 1
+  end
+  local ok, err = pcall(function()
+    runner.install({ "fake-a", "fake-b", "fake-c" }, { silent = true })
+    runner.abort()
+    assert_eq(table.concat(stopped, ","), "1", "stop only active jobs")
+    assert_eq(runner.is_running(), false)
+    assert_eq(runner.stats().error, 3, "cancel queued tasks too")
+    for _, task in ipairs(runner.tasks()) do
+      assert_eq(task.output[1], "Aborted by user")
+    end
+    jobs[1].on_exit(1, 143)
+    assert_eq(#jobs, 1, "late exit must not launch cancelled tasks")
+    assert_eq(runner.stats().pending, 0)
+    assert_eq(runner.stats().running, 0)
+  end)
+  vim.fn.jobstart, vim.fn.jobstop = original_jobstart, original_jobstop
+  if not ok then
+    error(err)
+  end
+end)
+
 test("runner prunes finished tasks on a new operation", function()
   local glaze = reset_glaze()
   local runner = require("glaze.runner")
