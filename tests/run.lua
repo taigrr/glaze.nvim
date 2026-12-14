@@ -350,6 +350,27 @@ test("checker ignores cached update info for unregistered binaries", function()
   assert_eq(info.stale, nil, "unregistered cached update info should be ignored")
 end)
 
+test("float clamps small dimensions when opening and resizing", function()
+  reset_glaze()
+  local float = require("glaze.float").Float.new({ size = { width = 0.001, height = 0.001 } })
+  assert_truthy(float:valid(), "small fractional sizes should still open a window")
+  assert_eq(float:width(), 1, "width should be at least one column")
+  assert_eq(vim.api.nvim_win_get_height(float.win), 1, "height should be at least one row")
+  vim.api.nvim_exec_autocmds("VimResized", {})
+  assert_eq(vim.api.nvim_win_get_width(float.win), 1, "resize should preserve valid dimensions")
+  float:close()
+  vim.wait(50)
+end)
+
+test("float rounds absolute dimensions to whole cells", function()
+  reset_glaze()
+  local float = require("glaze.float").Float.new({ size = { width = 10.5, height = 5.5 } })
+  assert_eq(float:width(), 10, "absolute widths should be rounded down")
+  assert_eq(float.win_opts.height, 5, "absolute heights should be rounded down")
+  float:close()
+  vim.wait(50)
+end)
+
 for _, case in ipairs(results) do
   local ok, err = pcall(case.fn)
   if not ok then

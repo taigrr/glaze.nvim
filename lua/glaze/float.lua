@@ -58,7 +58,8 @@ end
 
 function Float:layout()
   local function size(max, value)
-    return value > 1 and math.min(value, max) or math.floor(max * value)
+    local cells = value > 1 and math.min(value, max) or max * value
+    return math.max(1, math.floor(cells))
   end
 
   self.win_opts.width = size(vim.o.columns, self.opts.size.width)
