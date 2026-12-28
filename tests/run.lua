@@ -350,6 +350,42 @@ test("checker ignores cached update info for unregistered binaries", function()
   assert_eq(info.stale, nil, "unregistered cached update info should be ignored")
 end)
 
+test("checker ignores malformed persisted state shapes", function()
+  local glaze = reset_glaze()
+  local checker = require("glaze.checker")
+  glaze.setup({ auto_check = { enabled = false }, auto_install = { enabled = false } })
+  glaze.register("active", "example.com/active")
+  local original_readfile = vim.fn.readfile
+  local original_check = checker.check
+  local checks = 0
+  checker.check = function()
+    checks = checks + 1
+  end
+
+  local states = {
+    "null",
+    "true",
+    "42",
+    '"invalid"',
+    vim.json.encode({ last_check = "yesterday" }),
+    vim.json.encode({ last_check = os.time(), update_info = true }),
+    vim.json.encode({ last_check = os.time(), update_info = { active = false } }),
+  }
+  local ok, err = pcall(function()
+    for _, state in ipairs(states) do
+      vim.fn.readfile = function()
+        return { state }
+      end
+      checker.auto_check()
+      assert_eq(checker.get_update_info().active, nil, "invalid cache should not load entries")
+    end
+    assert_eq(checks, 5, "invalid timestamps should trigger a fresh check")
+  end)
+  vim.fn.readfile = original_readfile
+  checker.check = original_check
+  assert_truthy(ok, err)
+end)
+
 for _, case in ipairs(results) do
   local ok, err = pcall(case.fn)
   if not ok then
