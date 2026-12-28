@@ -154,10 +154,17 @@ local function read_state()
     return {}
   end
   local decode_ok, data = pcall(vim.json.decode, table.concat(content, "\n"))
-  if not decode_ok then
+  if not decode_ok or type(data) ~= "table" then
     return {}
   end
-  return data or {}
+  -- Valid JSON can still contain incompatible cache fields.
+  if type(data.last_check) ~= "number" then
+    data.last_check = nil
+  end
+  if type(data.update_info) ~= "table" then
+    data.update_info = nil
+  end
+  return data
 end
 
 ---Write state to disk.
@@ -175,7 +182,7 @@ end
 local function registered_update_info(update_info, binaries)
   local registered = {}
   for name, info in pairs(update_info or {}) do
-    if binaries[name] then
+    if binaries[name] and type(info) == "table" then
       registered[name] = {
         name = name,
         installed_version = info.installed_version,
